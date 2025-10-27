@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <title>Bulles & Traînée — Bulle suiveuse</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: radial-gradient(1200px 800px at 70% 20%, #0ea5e9 0%, #0b74b4 35%, #083344 100%) fixed;
+      overflow: hidden;
+      cursor: none;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, sans-serif;
+    }
+    canvas { display: block; width: 100%; height: 100%; }
+    .cursor {
+      position: fixed;
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      pointer-events: none;
+      left: 0; top: 0;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 10px 4px rgba(255,255,255,.35), inset 0 0 6px rgba(255,255,255,.9);
+      background: rgba(255,255,255,.8);
+      mix-blend-mode: screen;
+    }
+    .hint {
+      position: fixed;
+      bottom: 10px; left: 50%;
+      transform: translateX(-50%);
+      color: rgba(255,255,255,.7);
+      font-size: 14px;
+      user-select: none;
+      letter-spacing: .3px;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <div class="cursor" id="cursor"></div>
+  <div class="hint">bouge la souris • clique pour une rafale • touche un bord pour faire “pop” la grosse bulle</div>
+
+  <script>
+    (() => {
+      const canvas = document.getElementById('c');
+      const ctx = canvas.getContext('2d');
+      const cursor = document.getElementById('cursor');
+
+      // DPI-aware sizing
+      const state = {
+        dpr: Math.max(1, Math.min(2, window.devicePixelRatio || 1)),
+        w: 0, h: 0
+      };
+      function resize() {
+        state.w = Math.floor(window.innerWidth);
+        state.h = Math.floor(window.innerHeight);
+        canvas.width  = state.w * state.dpr;
+        canvas.height = state.h * state.dpr;
+        canvas.style.width  = state.w + 'px';
+        canvas.style.height = state.h + 'px';
+        ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+      }
+      resize();
+      window.addEventListener('resize', resize);
+
+      // Couleur dynamique pilotée par distance parcourue
+      let currentHue = 200;
+      const HUE_SPEED = 0.5;
+      function hueJitter() { return (Math.random() - 0.5) * 12; }
+
+      // Particules “bulles”
+      const particles = [];
+      const MAX_PARTICLES = 800;
+
+      function addParticle(x, y, opts = {}) {
+        if (particles.length > MAX_PARTICLES) particles.shift();
+        const r = opts.r ?? rand(6, 18);
+        const angle = opts.angle ?? rand(0, Math.PI * 2);
+        const speed = opts.speed ?? rand(10, 60) / 60;
+        particles.push({
+          x, y,
+          vx: Math.cos(angle) * speed * 0.7,
+          vy: -Math.abs(Math.sin(angle) * speed) - rand(0.2, 0.8),
+          r,
+          life: 0,
+          ttl: opts.ttl ?? rand(90, 200),
+          hue: (opts.hue ?? (currentHue + hueJitter())) % 360,
+          wobble: rand(0.8, 2.0),
+        });
+      }
+
+      function burst(x, y, n = 28, hue = currentHue) {
+        for (let i = 0; i < n; i++) {
+          addParticle(x, y, {
+            r: rand(8, 22),
+            speed: rand(30, 90) / 60,
+            ttl: rand(80, 160),
+            angle: (i / n) * Math.PI * 2,
+            hue: (hue + hueJitter()) % 360
+          });
+        }
+      }
+
+      // Suivi pointeur + traînée
+      let last = null;
+      const SPACING = 10;
+      let pointer = { x: state.w / 2, y: state.h / 2 };
+
+      function spawnAlongLine(x0, y0, x1, y1) {
+        const dx = x1 - x0, dy = y1 - y0;
+        const dist = Math.hypot(dx, dy) || 0;
+        // Fait évoluer la teinte
+        currentHue = (currentHue + dist * HUE_SPEED) % 360;
+
+        // Cursor visuel teinté
+        cursor.style.background = `hsl(${currentHue}, 90%, 70%)`;
+        cursor.style.boxShadow =
+          `0 0 10px 4px hsla(${currentHue}, 100%, 70%, .35), inset 0 0 6px hsla(${currentHue}, 100%, 95%, .9)`;
+
+        const steps = Math.max(1, Math.floor(dist / SPACING));
+        for (let i = 0; i <= steps; i++) {
+          const t = i / steps;
+          const x = x0 + dx * t;
+          const y = y0 + dy * t;
+          addParticle(x, y, {
+            r: rand(5, 12),
+            speed: rand(20, 60) / 60,
+            ttl: rand(80, 160),
+            hue: (currentHue + hueJitter()) % 360 // couleur figée à la création
+          });
+        }
+      }
+
+      function setCursor(x, y) {
+        cursor.style.transform = `translate(${x}px, ${y}px) translate(-50%,-50%)`;
+      }
+
+      function onMove(x, y) {
+        if (last) spawnAlongLine(last.x, last.y, x, y);
+        setCursor(x, y);
+        pointer.x = x; pointer.y = y;
+        last = { x, y };
+      }
+
+      window.addEventListener('mousemove', e => onMove(e.clientX, e.clientY), { passive: true });
+      window.addEventListener('touchmove', e => {
+        const t = e.touches[0];
+        if (t) onMove(t.clientX, t.clientY);
+      }, { passive: true });
+      window.addEventListener('touchstart', e => {
+        const t = e.touches[0];
+        if (t) {
+          onMove(t.clientX, t.clientY);
+          burst(t.clientX, t.clientY, 28);
+        }
+      }, { passive: true });
+      window.addEventListener('mousedown', e => burst(e.clientX, e.clientY, 28));
+
+      // Bulle suiveuse qui grossit et explose au bord
+      const FOLLOW_INIT_R = 10;
+      const FOLLOW_MAX_R  = 60;
+      const FOLLOW_GROW_PER_FRAME = 0.5;
+      const POP_COOLDOWN_FRAMES = 12;
+      const follower = {
+        r: FOLLOW_INIT_R,
+        hue: currentHue,
+        cooldown: 0
+      };
+
+      function drawBubble(x, y, r, hue) {
+        const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
+        g.addColorStop(0, `hsla(${hue}, 90%, 70%, 0.9)`);
+        g.addColorStop(1, `hsla(${hue}, 80%, 50%, 0.15)`);
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(x - r * 0.35, y - r * 0.35, r * 0.3, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.45)';
+        ctx.fill();
+
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.stroke();
+      }
+
+      function step() {
+        // Effacement doux pour la traînée
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+        ctx.fillRect(0, 0, state.w, state.h);
+
+        // Particules libres
+        for (let i = particles.length - 1; i >= 0; i--) {
+          const p = particles[i];
+          p.life++;
+          p.x += p.vx + Math.sin((p.life / 10) * p.wobble) * 0.2;
+          p.y += p.vy;
+          p.vy += -0.004;
+
+          const alpha = 1 - p.life / p.ttl;
+          if (alpha <= 0 || p.y + p.r < -20 || p.x < -50 || p.x > state.w + 50) {
+            particles.splice(i, 1);
+            continue;
+          }
+          ctx.globalAlpha = Math.max(0, alpha);
+          drawBubble(p.x, p.y, p.r, p.hue);
+          ctx.globalAlpha = 1;
+        }
+
+        // Bulle suiveuse
+        follower.hue = currentHue; // suit la couleur actuelle
+        if (follower.r < FOLLOW_MAX_R) follower.r += FOLLOW_GROW_PER_FRAME;
+
+        // Dessin légèrement plus “présent”
+        ctx.save();
+        ctx.shadowBlur = 20;
+        ctx.shadowColor = `hsla(${follower.hue}, 100%, 70%, 0.6)`;
+        drawBubble(pointer.x, pointer.y, follower.r, follower.hue);
+        ctx.restore();
+
+        // Collision avec bords → POP
+        if (follower.cooldown > 0) follower.cooldown--;
+        const hit =
+          (pointer.x - follower.r <= 0) ||
+          (pointer.x + follower.r >= state.w) ||
+          (pointer.y - follower.r <= 0) ||
+          (pointer.y + follower.r >= state.h);
+
+        if (hit && follower.cooldown === 0) {
+          burst(pointer.x, pointer.y, 36, follower.hue);
+          follower.r = FOLLOW_INIT_R;
+          follower.cooldown = POP_COOLDOWN_FRAMES; // évite les pops en rafale si on reste au bord
+        }
+
+        requestAnimationFrame(step);
+      }
+
+      // Préremplissage
+      for (let i = 0; i < 40; i++) addParticle(state.w/2, state.h/2, { hue: currentHue + hueJitter() });
+      cursor.style.background = `hsl(${currentHue}, 90%, 70%)`;
+      setCursor(state.w/2, state.h/2);
+      step();
+
+      // Utils
+      function rand(min, max) { return Math.random() * (max - min) + min; }
+    })();
+  </script>
+</body>
+</html>
